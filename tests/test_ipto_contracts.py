@@ -87,3 +87,70 @@ def test_parse_isp1_forecast_rejects_filename_date_mismatch(tmp_path: Path) -> N
 
     with pytest.raises(ValueError, match="does not match filename date"):
         parse_isp1_day_ahead_forecast(path)
+
+
+def test_select_isp1_metadata_keeps_requested_version(monkeypatch) -> None:
+    from datetime import date
+
+    from greek_power.data import ip_to
+
+    items = {
+        "ISP1DayAheadLoadForecast": [
+            {
+                "file_path": "https://example/20260731_ISP1DayAheadLoadForecast_02.xlsx",
+                "file_description": "load v2",
+                "file_published": "30.07.2026 13:25",
+            },
+            {
+                "file_path": "https://example/20260731_ISP1DayAheadLoadForecast_01.xlsx",
+                "file_description": "load v1",
+                "file_published": "30.07.2026 09:25",
+            },
+        ],
+        "ISP1DayAheadRESForecast": [
+            {
+                "file_path": "https://example/20260731_ISP1DayAheadRESForecast_01.xlsx",
+                "file_description": "res v1",
+                "file_published": "30.07.2026 09:20",
+            }
+        ],
+    }
+
+    monkeypatch.setattr(
+        ip_to,
+        "list_operation_market_files",
+        lambda start, end, file_type, session=None: items[file_type],
+    )
+
+    records, failures = ip_to.select_isp1_forecast_metadata(
+        date(2026, 7, 31), date(2026, 7, 31), version=1
+    )
+
+    assert failures == []
+    assert [(r["forecast_type"], r["forecast_version"]) for r in records] == [
+        ("load", 1),
+        ("res", 1),
+    ]
+    assert records[0]["published_at"].isoformat(timespec="minutes") == "2026-07-30T09:25"
+
+
+def test_select_isp1_metadata_reports_missing_type(monkeypatch) -> None:
+    from datetime import date
+
+    from greek_power.data import ip_to
+
+    monkeypatch.setattr(
+        ip_to,
+        "list_operation_market_files",
+        lambda start, end, file_type, session=None: [],
+    )
+
+    records, failures = ip_to.select_isp1_forecast_metadata(
+        date(2026, 7, 31), date(2026, 7, 31), version=1
+    )
+
+    assert records == []
+    assert failures == [
+        (date(2026, 7, 31), "load", "missing v1 metadata"),
+        (date(2026, 7, 31), "res", "missing v1 metadata"),
+    ]

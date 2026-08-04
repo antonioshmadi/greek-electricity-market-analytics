@@ -1,14 +1,41 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+import re
+from typing import Any, Iterable
 
 import pandas as pd
-import re
 import requests
 
 FILE_SEARCH_URL = "https://www.admie.gr/getOperationMarketFilewRange"
+
+ISP1_FORECAST_CATEGORIES = {
+    "load": "ISP1DayAheadLoadForecast",
+    "res": "ISP1DayAheadRESForecast",
+}
+
+
+@dataclass(frozen=True)
+class ISP1ForecastDownloadRecord:
+    delivery_date: date
+    forecast_type: str
+    forecast_version: int
+    published_at: datetime
+    source_url: str
+    description: str
+    path: Path
+
+
+def _date_range(start: date, end: date) -> Iterable[date]:
+    if end < start:
+        raise ValueError("end must not precede start")
+    current = start
+    while current <= end:
+        yield current
+        current += timedelta(days=1)
+
 
 CORE_FILE_TYPES = (
     "DayAheadLoadForecast",
@@ -183,3 +210,162 @@ def parse_isp1_day_ahead_forecast(path: str | Path) -> pd.DataFrame:
             "source_file": [source.name] * len(expected_mtu),
         }
     )
+
+
+def _parse_isp1_metadata_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize one ISP1 forecast record returned by the official API."""
+    url = str(item.get("file_path", ""))
+    filename = Path(url).name
+    match = _ISP1_FORECAST_NAME.match(filename)
+    if match is None:
+        raise ValueError(f"Unexpected ISP1 forecast URL: {url!r}")
+
+    published_raw = str(item.get("file_published", ""))
+    try:
+        published_at = datetime.strptime(published_raw, "%d.%m.%Y %H:%M")
+    except ValueError as exc:
+        raise ValueError(
+            f"Unexpected publication timestamp {published_raw!r} for {filename}"
+        ) from exc
+
+    return {
+        "delivery_date": datetime.strptime(
+            match.group("delivery_date"), "%Y%m%d"
+        ).date(),
+        "forecast_type": match.group("kind").lower(),
+        "forecast_version": int(match.group("version")),
+        "published_at": published_at,
+        "source_url": url,
+        "description": str(item.get("file_description", "")),
+        "filename": filename,
+    }
+
+
+def select_isp1_forecast_metadata(
+    start: date,
+    end: date,
+    *,
+    version: int = 1,
+    session: requests.Session | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[date, str, str]]]:
+    """Select one official ISP1 Load/RES forecast file per date and type.
+
+    Missing or duplicate date/type/version records are returned as explicit
+    failures rather than resolved silently.
+    """
+    expected_dates = list(_date_range(start, end))
+    selected: dict[tuple[date, str], dict[str, Any]] = {}
+    duplicate_keys: set[tuple[date, str]] = set()
+    failures: list[tuple[date, str, str]] = []
+
+    for expected_type, category in ISP1_FORECAST_CATEGORIES.items():
+        items = list_operation_market_files(
+            start, end, category, session=session
+        )
+        for item in items:
+            try:
+                metadata = _parse_isp1_metadata_item(item)
+            except ValueError:
+                continue
+            if metadata["forecast_type"] != expected_type:
+                continue
+            if metadata["forecast_version"] != version:
+                continue
+            delivery_date = metadata["delivery_date"]
+            if not (start <= delivery_date <= end):
+                continue
+            key = (delivery_date, expected_type)
+            if key in duplicate_keys:
+                continue
+            if key in selected:
+                failures.append(
+                    (delivery_date, expected_type, f"duplicate v{version} metadata")
+                )
+                selected.pop(key)
+                duplicate_keys.add(key)
+                continue
+            selected[key] = metadata
+
+        for delivery_date in expected_dates:
+            key = (delivery_date, expected_type)
+            if key not in selected and key not in duplicate_keys:
+                failures.append(
+                    (delivery_date, expected_type, f"missing v{version} metadata")
+                )
+
+    records = [selected[key] for key in sorted(selected)]
+    failures.sort()
+    return records, failures
+
+
+def download_isp1_forecast_range(
+    start: date,
+    end: date,
+    destination: Path,
+    *,
+    version: int = 1,
+) -> tuple[list[ISP1ForecastDownloadRecord], list[tuple[date, str, str]]]:
+    """Download one ISP1 Load and RES forecast version per delivery date."""
+    destination = Path(destination)
+    records: list[ISP1ForecastDownloadRecord] = []
+
+    with requests.Session() as session:
+        metadata, failures = select_isp1_forecast_metadata(
+            start, end, version=version, session=session
+        )
+        for item in metadata:
+            path = destination / item["forecast_type"] / item["filename"]
+            try:
+                if not (path.exists() and path.stat().st_size > 0):
+                    download_url(item["source_url"], path)
+                if not path.read_bytes()[:2] == b"PK":
+                    raise ValueError("download is not an XLSX ZIP container")
+                records.append(
+                    ISP1ForecastDownloadRecord(
+                        delivery_date=item["delivery_date"],
+                        forecast_type=item["forecast_type"],
+                        forecast_version=item["forecast_version"],
+                        published_at=item["published_at"],
+                        source_url=item["source_url"],
+                        description=item["description"],
+                        path=path,
+                    )
+                )
+            except Exception as exc:  # keep batch downloads auditable
+                failures.append(
+                    (item["delivery_date"], item["forecast_type"], str(exc))
+                )
+
+    records.sort(key=lambda record: (record.delivery_date, record.forecast_type))
+    failures.sort()
+    return records, failures
+
+
+def write_isp1_manifest(
+    records: Iterable[ISP1ForecastDownloadRecord], path: Path
+) -> Path:
+    """Write a deterministic CSV manifest for downloaded ISP1 forecasts."""
+    columns = [
+        "delivery_date",
+        "forecast_type",
+        "forecast_version",
+        "published_at",
+        "source_url",
+        "description",
+        "local_path",
+    ]
+    rows = [
+        {
+            "delivery_date": record.delivery_date.isoformat(),
+            "forecast_type": record.forecast_type,
+            "forecast_version": record.forecast_version,
+            "published_at": record.published_at.isoformat(timespec="minutes"),
+            "source_url": record.source_url,
+            "description": record.description,
+            "local_path": str(record.path),
+        }
+        for record in records
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows, columns=columns).to_csv(path, index=False)
+    return path

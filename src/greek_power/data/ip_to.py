@@ -369,3 +369,92 @@ def write_isp1_manifest(
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows, columns=columns).to_csv(path, index=False)
     return path
+
+
+def build_isp1_forecast_panel(frames: Iterable[pd.DataFrame]) -> pd.DataFrame:
+    """Build one wide Load/RES forecast panel from parsed ISP1 workbooks.
+
+    The resulting keys are ``(delivery_date, mtu)``.  Load and RES forecasts
+    remain neutrally named ``*_forecast_value`` because the workbooks do not
+    state the unit explicitly.  File versions and source filenames are retained
+    separately for auditability.
+    """
+    frame_list = [frame.copy() for frame in frames]
+    if not frame_list:
+        raise ValueError("No ISP1 forecast frames supplied")
+
+    long = pd.concat(frame_list, ignore_index=True)
+    required = {
+        "delivery_date",
+        "mtu",
+        "forecast_type",
+        "forecast_version",
+        "forecast_value",
+        "source_file",
+    }
+    missing_columns = sorted(required.difference(long.columns))
+    if missing_columns:
+        raise ValueError(f"Missing ISP1 columns: {missing_columns}")
+
+    allowed_types = {"load", "res"}
+    observed_types = set(long["forecast_type"].dropna().astype(str))
+    if not observed_types.issubset(allowed_types):
+        raise ValueError(f"Unexpected ISP1 forecast types: {sorted(observed_types)}")
+
+    key = ["delivery_date", "mtu", "forecast_type"]
+    duplicates = long.duplicated(key, keep=False)
+    if duplicates.any():
+        sample = long.loc[duplicates, key].head().to_dict("records")
+        raise ValueError(f"Duplicate ISP1 date/MTU/type rows: {sample}")
+
+    type_counts = (
+        long[["delivery_date", "forecast_type"]]
+        .drop_duplicates()
+        .groupby("delivery_date")["forecast_type"]
+        .agg(lambda values: set(values))
+    )
+    incomplete_dates = type_counts[type_counts != allowed_types]
+    if not incomplete_dates.empty:
+        details = {str(day): sorted(types) for day, types in incomplete_dates.items()}
+        raise ValueError(f"Dates missing Load or RES forecasts: {details}")
+
+    values = long.pivot(
+        index=["delivery_date", "mtu"],
+        columns="forecast_type",
+        values="forecast_value",
+    ).rename(
+        columns={
+            "load": "ipto_load_forecast_value",
+            "res": "ipto_res_forecast_value",
+        }
+    )
+    versions = long.pivot(
+        index=["delivery_date", "mtu"],
+        columns="forecast_type",
+        values="forecast_version",
+    ).rename(
+        columns={
+            "load": "ipto_load_forecast_version",
+            "res": "ipto_res_forecast_version",
+        }
+    )
+    sources = long.pivot(
+        index=["delivery_date", "mtu"],
+        columns="forecast_type",
+        values="source_file",
+    ).rename(
+        columns={
+            "load": "ipto_load_source_file",
+            "res": "ipto_res_source_file",
+        }
+    )
+
+    panel = pd.concat([values, versions, sources], axis=1).reset_index()
+    panel.columns.name = None
+    panel = panel.sort_values(["delivery_date", "mtu"]).reset_index(drop=True)
+
+    required_values = ["ipto_load_forecast_value", "ipto_res_forecast_value"]
+    if panel[required_values].isna().any().any():
+        raise ValueError("Load/RES MTU grids do not match within at least one date")
+
+    return panel

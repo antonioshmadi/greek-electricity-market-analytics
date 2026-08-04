@@ -154,3 +154,72 @@ def test_select_isp1_metadata_reports_missing_type(monkeypatch) -> None:
         (date(2026, 7, 31), "load", "missing v1 metadata"),
         (date(2026, 7, 31), "res", "missing v1 metadata"),
     ]
+
+
+def test_build_isp1_forecast_panel_pivots_load_and_res() -> None:
+    import pandas as pd
+
+    from greek_power.data.ip_to import build_isp1_forecast_panel
+
+    day = datetime(2026, 7, 31).date()
+    load = pd.DataFrame(
+        {
+            "delivery_date": [day, day],
+            "mtu": [1, 2],
+            "forecast_type": ["load", "load"],
+            "forecast_version": [1, 1],
+            "forecast_value": [6000.0, 5900.0],
+            "source_file": ["load.xlsx", "load.xlsx"],
+        }
+    )
+    res = pd.DataFrame(
+        {
+            "delivery_date": [day, day],
+            "mtu": [1, 2],
+            "forecast_type": ["res", "res"],
+            "forecast_version": [1, 1],
+            "forecast_value": [3000.0, 3100.0],
+            "source_file": ["res.xlsx", "res.xlsx"],
+        }
+    )
+
+    panel = build_isp1_forecast_panel([load, res])
+
+    assert panel.shape == (2, 8)
+    assert panel["ipto_load_forecast_value"].tolist() == [6000.0, 5900.0]
+    assert panel["ipto_res_forecast_value"].tolist() == [3000.0, 3100.0]
+    assert panel["ipto_load_forecast_version"].tolist() == [1, 1]
+    assert panel["ipto_res_source_file"].tolist() == ["res.xlsx", "res.xlsx"]
+
+
+def test_build_isp1_forecast_panel_rejects_mismatched_mtu_grids() -> None:
+    import pandas as pd
+
+    from greek_power.data.ip_to import build_isp1_forecast_panel
+
+    day = datetime(2026, 7, 31).date()
+    common = {
+        "delivery_date": [day],
+        "forecast_version": [1],
+    }
+    load = pd.DataFrame(
+        {
+            **common,
+            "mtu": [1],
+            "forecast_type": ["load"],
+            "forecast_value": [6000.0],
+            "source_file": ["load.xlsx"],
+        }
+    )
+    res = pd.DataFrame(
+        {
+            **common,
+            "mtu": [2],
+            "forecast_type": ["res"],
+            "forecast_value": [3000.0],
+            "source_file": ["res.xlsx"],
+        }
+    )
+
+    with pytest.raises(ValueError, match="grids do not match"):
+        build_isp1_forecast_panel([load, res])

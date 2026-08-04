@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+import re
 import requests
 
 FILE_SEARCH_URL = "https://www.admie.gr/getOperationMarketFilewRange"
@@ -50,3 +52,134 @@ def download_url(url: str, path: Path, *, timeout: float = 60.0) -> Path:
     response.raise_for_status()
     path.write_bytes(response.content)
     return path
+
+
+_ISP1_FORECAST_NAME = re.compile(
+    r"^(?P<delivery_date>\d{8})_ISP1DayAhead(?P<kind>Load|RES)Forecast_"
+    r"(?P<version>\d{2})\.xlsx$",
+    re.IGNORECASE,
+)
+
+
+def _as_mtu_number(value: object) -> int | None:
+    """Return an integer MTU label when *value* is exactly integer-like."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not number.is_integer():
+        return None
+    return int(number)
+
+
+def _find_mtu_header(ws: Any) -> tuple[int, list[int]]:
+    """Locate the ordered 1,...,N MTU header in an IPTO workbook.
+
+    Official ISP1 workbooks may insert blank spacer columns inside the MTU
+    block (for example between MTU 28 and MTU 29).  Such layout-only gaps
+    are ignored, while missing, duplicated, or out-of-order MTU labels are
+    still rejected.
+    """
+    accepted_lengths = {92, 96, 100}
+    for row in range(1, min(ws.max_row, 10) + 1):
+        numeric_headers = [
+            (col, number)
+            for col in range(1, ws.max_column + 1)
+            if (number := _as_mtu_number(ws.cell(row, col).value)) is not None
+        ]
+        for start_index, (_, number) in enumerate(numeric_headers):
+            if number != 1:
+                continue
+            columns: list[int] = []
+            expected = 1
+            for col, candidate in numeric_headers[start_index:]:
+                if candidate != expected:
+                    break
+                columns.append(col)
+                expected += 1
+            if len(columns) in accepted_lengths:
+                return row, columns
+    raise ValueError("Could not identify an ordered 92/96/100-MTU header")
+
+
+def _find_forecast_data_row(ws: Any, header_row: int, mtu_columns: list[int]) -> int:
+    """Find the first row below the MTU header containing all forecast values."""
+    for row in range(header_row + 1, min(ws.max_row, header_row + 5) + 1):
+        values = [ws.cell(row, col).value for col in mtu_columns]
+        if all(value is not None for value in values):
+            try:
+                [float(value) for value in values]
+            except (TypeError, ValueError):
+                continue
+            return row
+    raise ValueError("Could not identify the IPTO forecast data row")
+
+
+def parse_isp1_day_ahead_forecast(path: str | Path) -> pd.DataFrame:
+    """Parse one IPTO ISP1 day-ahead Load or RES forecast workbook.
+
+    The official files store MTUs horizontally.  The parser locates the
+    contiguous MTU sequence rather than relying on fixed Excel columns, so it
+    supports ordinary 96-MTU days and the 92/100-MTU daylight-saving cases.
+    It returns one row per delivery MTU and retains the forecast type and file
+    version inferred from the official filename.
+    """
+    from openpyxl import load_workbook
+
+    source = Path(path)
+    match = _ISP1_FORECAST_NAME.match(source.name)
+    if match is None:
+        raise ValueError(f"Unexpected ISP1 forecast filename: {source.name}")
+
+    filename_date = datetime.strptime(match.group("delivery_date"), "%Y%m%d").date()
+    forecast_type = match.group("kind").lower()
+    version = int(match.group("version"))
+
+    workbook = load_workbook(source, read_only=True, data_only=True)
+    if len(workbook.sheetnames) != 1:
+        raise ValueError(
+            f"Expected one worksheet in {source.name}, found {workbook.sheetnames}"
+        )
+    worksheet = workbook[workbook.sheetnames[0]]
+
+    header_row, mtu_columns = _find_mtu_header(worksheet)
+    data_row = _find_forecast_data_row(worksheet, header_row, mtu_columns)
+
+    workbook_dates: list[date] = []
+    for row in range(1, min(worksheet.max_row, data_row) + 1):
+        for col in range(1, min(worksheet.max_column, 12) + 1):
+            value = worksheet.cell(row, col).value
+            if isinstance(value, datetime):
+                workbook_dates.append(value.date())
+            elif isinstance(value, date):
+                workbook_dates.append(value)
+    unique_dates = sorted(set(workbook_dates))
+    if unique_dates and unique_dates != [filename_date]:
+        raise ValueError(
+            f"Workbook date {unique_dates} does not match filename date "
+            f"{filename_date} in {source.name}"
+        )
+
+    mtu = [_as_mtu_number(worksheet.cell(header_row, col).value) for col in mtu_columns]
+    expected_mtu = list(range(1, len(mtu_columns) + 1))
+    if mtu != expected_mtu:
+        raise ValueError(f"Non-contiguous MTU labels in {source.name}")
+
+    raw_values = [worksheet.cell(data_row, col).value for col in mtu_columns]
+    values = pd.to_numeric(pd.Series(raw_values), errors="coerce")
+    if values.isna().any():
+        bad = [expected_mtu[i] for i, missing in enumerate(values.isna()) if missing]
+        raise ValueError(f"Missing/non-numeric forecasts at MTUs {bad[:5]} in {source.name}")
+
+    return pd.DataFrame(
+        {
+            "delivery_date": [filename_date] * len(expected_mtu),
+            "mtu": expected_mtu,
+            "forecast_type": [forecast_type] * len(expected_mtu),
+            "forecast_version": [version] * len(expected_mtu),
+            "forecast_value": values.astype(float).to_numpy(),
+            "source_file": [source.name] * len(expected_mtu),
+        }
+    )

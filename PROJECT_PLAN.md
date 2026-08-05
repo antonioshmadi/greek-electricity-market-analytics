@@ -1,6 +1,6 @@
 # Seven-day execution plan
 
-## Day 1 — Data contracts and HEnEx pipeline
+## Day 1 — Data contracts and HEnEx pipeline ✅
 
 - Download HEnEx Results and Pre-Market Summary files for the full study period.
 - Parse all files into tidy 15-minute tables.
@@ -8,7 +8,7 @@
 - Log missing dates, revised versions, 92/96/100-MTU daylight-saving days and schema changes.
 - Produce `reports/data_quality_henex.md`.
 
-**Exit condition:** one clean HEnEx panel with no silent duplicates or missing-day ambiguity.
+**Exit condition:** one clean HEnEx panel with no silent duplicates or missing-day ambiguity. **Completed:** executable audit, generated report, raw-version inventory and explicit DST handling.
 
 ## Day 2 — IPTO forecasts and actuals
 

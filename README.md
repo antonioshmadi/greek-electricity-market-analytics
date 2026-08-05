@@ -40,14 +40,16 @@ The HEnEx publication pages provide automated-download URL patterns. Raw files a
 
 ### IPTO / ADMIE
 
-The official Operation & Market Files API provides:
+The official Operation & Market Files API provides, among other series:
 
-- `DayAheadLoadForecast`
-- `DayAheadRESForecast`
+- `ISP1DayAheadLoadForecast`
+- `ISP1DayAheadRESForecast`
 - `RealTimeSCADASystemLoad`
 - `RealTimeSCADARES`
 - `RealTimeSCADAImportsExports`
 - `IMBABE` (activated balancing energy and settlement prices)
+
+This repository currently selects **version 1** of the ISP1 day-ahead Load and RES forecasts. Later revisions are not used as predictive inputs because their publication time must be assessed separately.
 
 ### Optional weather extension
 
@@ -107,10 +109,16 @@ pip install -e .
 
 python scripts/download_henex.py --start 2026-01-01 --end 2026-07-31
 python scripts/build_henex_panel.py
-pytest
+
+python scripts/download_ipto_forecasts.py --start 2026-01-01 --end 2026-07-31 --version 1 --output data/raw/ip_to/isp1_v1
+python scripts/build_ipto_forecast_panel.py
+python scripts/build_market_panel.py --exclude-date 2026-03-29
+
+python scripts/generate_day1_report.py
+python -m pytest -q
 ```
 
-IPTO download and parsing are added in the second project stage after inspecting the returned file schemas.
+The HEnEx and IPTO grids disagree on 2026-03-29: HEnEx publishes 92 MTUs, whereas the inspected IPTO ISP1 files contain 96. The first merged panel excludes this date explicitly and records the decision in `data/processed/time_grid_audit.csv`; no four-interval deletion rule is imposed without an authoritative mapping.
 
 ## Planned outputs
 
@@ -123,14 +131,26 @@ IPTO download and parsing are added in the second project stage after inspecting
 - a short market note in `reports/market_note.md`;
 - a reproducible README with final results and limitations.
 
+## Validated data layer
+
+For 2026-01-01 through 2026-07-31, the current pipeline produces:
+
+- a HEnEx panel with 20,348 MTUs across 212 dates;
+- 96 MTUs on ordinary days and 92 MTUs on 2026-03-29;
+- no duplicated `(delivery_date, mtu)` keys and no missing MCP or normalized pre-market values;
+- an IPTO ISP1 v1 Load/RES panel with 20,352 rows across the same 212 dates;
+- an audited merged panel with 20,256 rows across 211 compatible dates.
+
+The generated Day 1 report is `reports/data_quality_henex.md`.
+
 ## Status
 
 - [x] Project architecture and methodology fixed
-- [x] HEnEx downloader and result/pre-market parsers scaffolded
-- [ ] Full 2026 data ingestion
-- [ ] Data-quality report
-- [ ] IPTO pipeline
+- [x] Full January-July HEnEx ingestion
+- [x] HEnEx data-quality report and executable contracts
+- [x] IPTO ISP1 v1 forecast pipeline
+- [x] Audited HEnEx-IPTO integration layer
 - [ ] EDA
 - [ ] Forecasting models
-- [ ] Balancing-risk extension
+- [ ] Actual-load/RES and balancing-risk extension
 - [ ] Final report and GitHub release

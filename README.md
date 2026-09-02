@@ -2,7 +2,7 @@
 
 **15-minute HEnEx + IPTO market data, leakage-aware day-ahead forecasting, and trading-risk diagnostics for the Greek electricity market.**
 
-> The project started as a DAM price-forecasting exercise. The more useful trading question turned out to be broader: **not only when is a forecast wrong, but when is being wrong economically important?**
+> The project examines day-ahead price forecasting together with the distribution and economic significance of forecast errors.
 
 ## Headline result
 
@@ -18,7 +18,7 @@ The first frozen chronological backtest produced a result that is more useful th
 
 All errors are in EUR/MWh. July was held out from model selection. The modelling design was frozen after Jan-May training and June validation; subsequent July reruns were used only to verify reproducibility and were not used to retune the models.
 
-Three conclusions matter:
+Three features of the result are worth separating:
 
 1. **The simple D-1 baseline wins July MAE.** Complexity is not automatically useful out of sample.
 2. **The nonlinear model does not generalise to the July holdout.** HGB looks excellent in June but its July MAE more than doubles. The result is consistent with a non-stationary/covariate-shift problem, but does not by itself identify the cause.
@@ -30,7 +30,7 @@ A paired whole-day bootstrap reinforces that distinction. The overall Ridge-minu
 
 See [`reports/interview_results/`](reports/interview_results/) for the exact generated tables and robustness note.
 
-## What is validated
+## Validated data layer
 
 For **1 Jan-31 Jul 2026**, the pipeline produces:
 
@@ -63,7 +63,7 @@ No random train/test split is used.
 
 The D-1/D-7 features are matched by **calendar timestamp**, not by `shift(96)`. This prevents silent misalignment around 92/100-MTU daylight-saving days.
 
-## What the test failure taught me
+## Out-of-sample behaviour
 
 July was a different environment. Mean DAM price increased from about **92.9 EUR/MWh in June to 110.0 EUR/MWh in July**, and several pre-decision features also shifted materially. For example, mean IPTO load forecast rose from about **5.87 GW to 7.07 GW**. HEnEx nomination/export variables also moved.
 
@@ -73,13 +73,13 @@ That does not prove one causal explanation for the HGB failure. It does show why
 
 A post-hoc robustness check using only calendar/lags plus IPTO Load/RES forecasts reduces the HGB failure but does not remove it: D-1 still has the best July MAE. Those post-hoc scores are reported separately from the original held-out evaluation and are not used to retune the primary models.
 
-## One useful failure case
+## Failure case: 1 July 2026
 
 On 30 June the DAM reached **519.29 EUR/MWh**. A D-1 persistence forecast therefore carries extreme previous-day values into 1 July. On 1 July, D-1 MAE is about **66.0 EUR/MWh**, whereas the stable-input Ridge robustness model is about **35.4 EUR/MWh**.
 
 ![1 July hero day](reports/figures/hero_day_20260701.png)
 
-The point is not that Ridge is always better. It is that different models fail in different regimes, and a trader should care about the *shape and economic location* of errors rather than only one average score.
+The example illustrates that different models fail in different regimes, and that the distribution and economic location of forecast errors can matter as much as a single average score.
 
 ## Reproduce the backtest
 
@@ -107,13 +107,9 @@ The repository also contains a **separate August 2026 Greek-market interpretatio
 
 See [`reports/live_market_snapshot_aug2026.md`](reports/live_market_snapshot_aug2026.md).
 
-## Interview route
+## Project notes
 
-For a five-minute visual route through the project, start with [`reports/project_walkthrough.md`](reports/project_walkthrough.md). The technical case is in [`reports/interview_case_study.md`](reports/interview_case_study.md).
-
-The core message is:
-
-> **In short-term power trading, prediction quality, information timing, regime stability and the economic consequence of error have to be analysed together.**
+A concise visual walkthrough is available in [`reports/project_walkthrough.md`](reports/project_walkthrough.md), with a more detailed technical discussion in [`reports/interview_case_study.md`](reports/interview_case_study.md).
 
 ## Repository map
 
@@ -131,4 +127,4 @@ tests/                     transformation and evaluation tests
 
 ## Limitations and next steps
 
-This is an analytical portfolio project, **not a claim of a profitable trading strategy**. Important extensions are multiple forecast vintages with publication timestamps, actual Load/RES for ex-post forecast-error attribution, probabilistic price/system-direction forecasts, complete intraday and imbalance cash-flow reconstruction, archived weather forecasts, liquidity/execution costs and position optimisation under explicit risk limits.
+This is an analytical project, **not a claim of a profitable trading strategy**. Important extensions are multiple forecast vintages with publication timestamps, actual Load/RES for ex-post forecast-error attribution, probabilistic price/system-direction forecasts, complete intraday and imbalance cash-flow reconstruction, archived weather forecasts, liquidity/execution costs and position optimisation under explicit risk limits.

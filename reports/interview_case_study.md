@@ -1,6 +1,6 @@
-# Interview case study: from market data to trading risk
+# From market data to trading risk
 
-## One-sentence question
+## Research question
 
 **Can I build a Greek power-market forecast using only information that was genuinely available at decision time, and then distinguish ordinary forecast error from economically important error?**
 
@@ -14,7 +14,7 @@ On 29 March 2026 HEnEx has 92 MTUs while the inspected IPTO ISP1 version-1 files
 
 ![DST mismatch](figures/dst_time_grid_mismatch_20260329.png)
 
-**Interview point:** electricity-market forecasting is a time-grid and information-lineage problem before it is a machine-learning problem.
+The example illustrates that electricity-market forecasting is first a time-grid and information-lineage problem, and only then a modelling problem.
 
 ## 2. Freeze the information set
 
@@ -58,10 +58,10 @@ A trader ultimately cares about exposure, not just statistical score. For a prod
 
 The same 20 MWh quantity error can be almost irrelevant at a small imbalance spread and severe during a stressed period.
 
-**Interview point:** the eventual object is the joint distribution of quantity uncertainty and price uncertainty, followed by a position decision under risk constraints.
+The natural extension is the joint distribution of quantity and price uncertainty, followed by position decisions under explicit risk constraints.
 
-## 7. What I would build next
+## 7. Further development
 
 The next production-oriented extension is an as-of dataset containing multiple official forecast vintages, actual Load/RES, unit availability, intraday information and balancing publications with their release timestamps. That supports probabilistic forecasts of system direction and imbalance spread rather than a single DAM point forecast.
 
-> **Takeaway: in short-term power trading, information timing, out-of-sample robustness and the economic location of forecast error matter more than winning one validation metric.**
+The results emphasise information timing, out-of-sample robustness and the economic distribution of forecast error rather than optimisation of a single validation metric.

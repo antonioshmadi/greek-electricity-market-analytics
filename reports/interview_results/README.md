@@ -1,4 +1,4 @@
-# Interview backtest results
+# Backtest results
 
 These files are generated from the local audited `market_panel.parquet`. Raw exchange data are not redistributed.
 

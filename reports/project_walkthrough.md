@@ -1,6 +1,6 @@
-# Five-minute project walkthrough
+# Project walkthrough
 
-This is the shortest interview route through the repository.
+This note gives a concise route through the main empirical and modelling results.
 
 ## 1. Problem - 30 seconds
 
@@ -20,7 +20,7 @@ On 29 March 2026, HEnEx contains 92 MTUs while the inspected IPTO files contain 
 
 ![DST mismatch](figures/dst_time_grid_mismatch_20260329.png)
 
-**Point:** power-market modelling is a time-grid/data-lineage problem before it is an ML problem.
+The DST mismatch illustrates why time-grid consistency and data lineage have to be established before modelling.
 
 ## 3. Information discipline - 45 seconds
 
@@ -34,9 +34,7 @@ HGB wins June validation MAE (**18.11**) but fails on July (**37.57**). D-1 is t
 
 ![Model comparison](figures/july_metric_comparison.png)
 
-The correct conclusion is not “Ridge wins” or “ML wins”. It is:
-
-> **model ranking is regime- and loss-function-dependent.**
+The model ranking is therefore regime- and loss-function-dependent.
 
 The whole-day bootstrap does not support a stable Ridge win on average MAE; it does support a meaningful Ridge error reduction in the highest-price tail.
 
@@ -48,7 +46,7 @@ The whole-day bootstrap does not support a stable Ridge win on average MAE; it d
 
 This is a clean example of why persistence can be dangerous after a transient spike.
 
-## 6. Why this matters to a trader - 45 seconds
+## 6. Economic interpretation
 
 Average DAM error is not the final objective. A simplified producer exposure is
 
@@ -58,6 +56,6 @@ Average DAM error is not the final objective. A simplified producer exposure is
 
 so the economic importance of a quantity error depends on the contemporaneous price spread. The next extension is therefore a publication-time-aware dataset of forecast revisions, actual Load/RES, intraday actions and balancing outcomes.
 
-## Closing sentence
+## Conclusion
 
-> **The project taught me that information timing and failure regimes matter more than a good validation score: a model is useful only if it survives out of sample and improves the errors that matter economically.**
+Information timing, out-of-sample stability and the economic distribution of forecast errors are central to evaluating short-term power-market models.
